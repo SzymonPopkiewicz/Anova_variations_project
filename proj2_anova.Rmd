@@ -1,0 +1,750 @@
+---
+title: "Projekt2_anova_3"
+author: '416623'
+date: "`r Sys.Date()`"
+output: 
+  html_document:
+    code_folding: hide
+    toc: true
+    toc_depth: 3
+    toc_float:
+      collapsed: yes
+      smooth_scroll: yes
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r echo=FALSE,warning=FALSE,message=FALSE}
+library(tseries)
+library(gridExtra)
+library(tidyverse)
+library(nortest)
+library(glue)
+library(kableExtra)
+library(ggpubr)
+library(rstatix)
+library(readxl)
+library(car)
+library(lsmeans)
+#output: html_document
+
+```
+
+
+III. Dla wybranych przez siebie danych przeprowadzić estymację modeli ANOVA (*wieloczynnikowa*, *z powtarzanymi pomiarami* i *ANCOVA*). Każdy przykład opisać, sprawdzić odpowiednie założenia i przeprowadzić analizę post-hoc.
+
+
+ANOVA, czyli analiza wariancji, jest metodą statystyczną używaną do porównywania średnich między grupami i oceny, czy obserwowane różnice między nimi są statystycznie istotne. ANOVA testuje hipotezę zerową, która mówi, że wszystkie grupy mają taką samą średnią. Przy użyciu ANOVY jesteśmy w stanie ustalić, czy różnice w średnich wynikach między kilkoma grupami są na tyle duże, by mogły nie wynikać jedynie z przypadku.
+
+Typy Anovy różnią się m.in liczbą czynników oraz liczbą poziomów analizowanych w każdej grupie:
+
+1. Jednoczynnikowa ANOVA – porównuje średnie między grupami w obrębie jednego czynnika (np. porównanie wyników testów w trzech różnych typów diet).
+2. Wieloczynnikowa ANOVA (ANOVA z kilkoma czynnikami) – bada różnice między grupami w więcej niż jednym czynniku (np. ocenia wpływ zarówno szkoły, jak i wykształcenia rodziców na wyniki testów).
+
+
+
+
+
+# Wieloczynnikowa ANOVA
+
+Aby móc poprawnie przeprowadzić wieloczynnikową analizę wariancji, muszą być spełnione określone założenia:
+
+ - Normalność rozkładu – zakłada się, że zmienna zależna ma rozkład normalny w każdej analizowanej grupie
+ - Jednorodność wariancji (homogeniczność wariancji) – wariancje we wszystkich grupach powinny być podobne 
+ - Niezależność obserwacji – wyniki w jednej grupie nie powinny zależeć od wyników w innych grupach (każda próba powinna być losowa i niezależna).
+ - *Równoliczność grup (niekonieczne, ale zalecane) – choć ANOVA radzi sobie z różnymi wielkościami grup, równoliczność ułatwia interpretację wyników.
+
+Analizę wieloczynnikową przeprowadzę na przesłanym przez Pana Doktora zbiorze 'diety'.
+
+```{r echo=FALSE}
+diety <- read.csv2("C:/Users/smpop/Downloads/diety.csv")
+colnames(diety)[3]<-"weight_loss"
+diety$diet<-factor(diety$diet,levels = c('A','B','C'))
+diety$gender<-factor(diety$gender,levels = c('female','male'))
+str(diety[sample(1:nrow(diety)),])
+```
+
+
+```{r echo=FALSE}
+p1<-ggplot(diety,aes(x=diet,y=weight_loss,fill=diet))+
+  geom_boxplot()+
+  theme_bw()+
+  labs(x="Diet type",y="Weight loss",title="diety")+
+  theme(plot.title = 
+  element_text(hjust = 0.5))
+#title="Wykres pudełkowy utraty wagi względem diety"
+
+p2<-ggplot(diety,aes(x=gender,y=weight_loss,fill=gender))+
+  geom_boxplot()+
+  theme_bw()+
+  labs(x="Gender",y="",title="płci")+
+  theme(plot.title = 
+  element_text(hjust = 0.5))
+#,title="Wykres pudełkowy utraty wagi względem płci"
+grid.arrange(p1, p2, nrow = 1,widths = c(1, 1),top = "Utrata wagi względem")
+```
+
+```{r echo=FALSE}
+options(repr.plot.width = 5, repr.plot.height=1) 
+ggplot(diety,aes(x=diet,y=weight_loss,fill=gender))+
+  geom_boxplot()+
+  theme_bw()+
+  labs(x="Diet type",y="Weight loss",title="Wykres pudełkowy utraty wagi względem obu czynników")+
+  theme(plot.title = 
+  element_text(hjust = 0.5))
+```
+
+## Badanie założeń
+
+W badaniach pomijam niezależność obserwacji.
+
+### *Liczność grup
+
+```{r echo=FALSE}
+diety$kombinacja<-paste0(diety$diet,sep="_",diety$gender)
+```
+
+```{r}
+table(diety$kombinacja)
+```
+
+Stosunki liczności grup nie przekraczają ilorazu 1.5. Możemy uznać grupy za co najmniej podobnie liczne.
+
+### Badanie normalności:
+
+Badam zgodność z rozkładem normalnym każdą kombinację dieta-płeć oraz przy okazji z osobna obie cechy.
+
+Posłużę się testem Kołmogorowa-Smirnova (bada on rozkład na podstawie empirycznej dystrybuanty).
+
+Na wykresie 'QQ' dla każdej grupy oraz kombinacji grup mamy podaną wartość p.value testu.
+
+```{r echo=FALSE,warning=FALSE}
+
+
+p_values<-c()
+for (i in tapply(diety$weight_loss, diety$kombinacja, function(x) ks.test(x,"pnorm",mean=mean(x),sd=sd(x)))){
+  p_values<-c(p_values,i$p.value)
+}
+p_values_gender<-c()
+for (i in tapply(diety$weight_loss, diety$gender, function(x) ks.test(x,"pnorm",mean=mean(x),sd=sd(x)))){
+  p_values_gender<-c(p_values_gender,i$p.value)
+}
+p_values_diet<-c()
+for (i in tapply(diety$weight_loss, diety$diet, function(x) ks.test(x,"pnorm",mean=mean(x),sd=sd(x)))){
+  p_values_diet<-c(p_values_diet,i$p.value)
+}
+#p_values_df<-data.frame(kombinacje=unique(diety$kombinacja),pval=p_values)
+custom_labels <- c("A_female" = glue("A_female p.val={round(p_values[1],3)}"), 
+                   "A_male" = glue("A_male p.val={round(p_values[2],3)}"), 
+                   "B_female" = glue("B_female p.val={round(p_values[3],3)}"), 
+                   "B_male" = glue("B_male p.val={round(p_values[4],3)}"),
+                   "C_female" = glue("C_female p.val={round(p_values[5],3)}"), 
+                   "C_male" = glue("C_male p.val={round(p_values[6],3)}"))
+custom_labels_diet <- c("A" = glue("A   p.val={round(p_values_diet[1],3)}") , 
+                   "B" = glue("B   p.val={round(p_values_diet[2],3)}") , 
+                   "C" = glue("C   p.val={round(p_values_diet[3],3)}"))
+custom_labels_gender <- c("female" = glue("female   p.val={round(p_values_gender[1],3)}"), 
+                   "male" = glue("male   p.val={round(p_values_gender[2],3)}"))
+
+ 
+```
+
+
+
+```{r echo=FALSE, fig.height=2}
+ggplot(diety, aes(sample = weight_loss)) +
+  stat_qq() +
+  stat_qq_line()+
+  theme_bw()+
+  facet_wrap(~diet, ncol = 3, labeller = labeller(diet = custom_labels_diet))+
+  labs(x="",y="")
+```
+```{r echo=FALSE,fig.height=2}
+ggplot(diety, aes(sample = weight_loss)) +
+  stat_qq() +
+  stat_qq_line()+
+  theme_bw()+
+  facet_wrap(~gender, ncol = 3, labeller = labeller(gender = custom_labels_gender))+
+  labs(x="",y="")
+```
+```{r echo=FALSE,fig.height=4}
+ggplot(diety, aes(sample = weight_loss)) +
+  stat_qq() +
+  stat_qq_line()+
+  theme_bw()+
+  facet_wrap(~kombinacja, ncol = 3, labeller = labeller(kombinacja = custom_labels))+
+  labs(x="",y="")
+```
+
+Wszystkie wartości p.value są większe od 0.05 zatem w każdym przypadku przyjmujemy hipotezę zerową mówiącą o zgodności z rozkładem normalnym
+
+### Homogeniczność wariancji
+
+$$H_0:  σ_1^2 = σ_2^2=...=σ_k^2$$
+$$H_1:  σ_i^2 \neq σ_j^2$$ 
+dla pewnych i,j
+
+Do zbadania wykorzystam test Bartletta.
+
+Test ten po obliczeniu takich rzeczy jak nieobciążone estymatory wariancji we wszystkich grupach, łącznego oszacowania wariancji, oraz poprawki 'c', zwraca statystykę testową o rozkładzie χ2 o k-1 stopniach swobody (przy założeniu prawdziwości H0).
+
+```{r echo=FALSE}
+bartlett.test(weight_loss ~ kombinacja, data = diety)
+```
+```{r echo=FALSE}
+bartlett.test(weight_loss ~ diet, data = diety)
+```
+
+```{r echo=FALSE}
+bartlett.test(weight_loss ~ gender, data = diety)
+```
+
+Stwierdzamy brak podstaw do odrzucenia H0.
+
+## Wynik Anovy
+
+
+
+```{r echo=FALSE}
+
+
+# 
+# table1 <- tableGrob(o1) # Rows = NULL to avoid row names
+# table2 <- tableGrob(o2)
+# 
+# # Arrange side-by-side using grid.arrange
+# grid.arrange(table1, table2, nrow = 2, top = "Mean and Standard Deviation Side-by-Side")
+# o1%>%
+#   kbl(caption="Średnie:")%>%
+#   kable_styling(bootstrap_options = "striped",position="left",full_width = F,font_size = 10)
+# o2%>%
+#   kbl(caption="Odchylenia:")%>%
+#   kable_styling(bootstrap_options = "striped",position="left",full_width = F,font_size = 10)
+```
+
+
+```{r echo=FALSE}
+o1<-round(tapply(diety$weight_loss, diety[1:2], mean),3)
+o2<-round(tapply(diety$weight_loss, diety[1:2], sd),3)
+o1%>%
+  kbl(caption = "Średnie:")%>%
+  kable_styling(full_width = FALSE, position = "float_left")
+o2%>%
+  kbl(caption = "Odchylenia:")%>%
+  kable_styling(full_width = FALSE, position = "left")
+```
+
+
+```{r echo=FALSE,fig.height=3}
+p3<-ggplot(diety, aes(x = diet, y = weight_loss, fill = gender)) +
+  stat_summary(fun = "mean", geom = "bar", position = "dodge")+
+  labs(x = "Dieta", y = "średnia Weight_Loss", fill = "Płeć",title)+ 
+  theme_classic()
+
+p4<-ggplot(diety, aes(x = gender, y = weight_loss, fill = diet)) +
+  stat_summary(fun = "mean", geom = "bar", position = "dodge")+
+  labs(x = "Płeć", y = "średnia Weight_Loss", fill = "Dieta",title)+ 
+  theme_classic()
+
+
+grid.arrange(p3,p4,ncol=2)
+```
+```{r echo=FALSE,fig.height=4}
+library(stats)
+interaction.plot(diety$diet, diety$gender, diety$weight_loss, 
+                 ylab= "Średnia Weight_loss", trace.label="Płeć", lwd=2)
+```
+
+```{r echo=FALSE,fig.height=4}
+interaction.plot(diety$gender, diety$diet, diety$weight_loss, 
+                 ylab= "Średnia Weight_loss", trace.label="Dieta", lwd=2)
+```
+
+
+**Hipotezy zerowe:**
+
+$$H_{01}: μ_{dieta_A} = μ_{dieta_B} = μ_{dieta_C}$$
+$$H_{02}: μ_{male} = μ_{female}$$
+$$H_{03} : istnieje \space interakcja \space między \space cechami$$
+
+<br>
+<br>
+
+Dla oprogramowania R, po zastosowaniu `aov(weight_loss ~ diet * gender,data=diety)` otrzymujemy:
+
+```{r echo=FALSE}
+model<-aov(weight_loss~ gender * diet ,data=diety)
+
+# - Sum Sq pochodzą ze średnich dla każdej grupy w porównaniu do średniej ogólnej
+#  
+#  - Mean Sq: iloraz df/Sum Sq
+
+ #- df: 2[płcie]-1 =1; 3[diety]-1 =2; (2[płcie]-1)*(3[diety]-1)=2
+ 
+ 
+summary(model)[[1]]
+```
+
+gdzie odpowiednio dla płci, diety oraz interakcji dostajemy:
+
+ 
+ 
+```{r echo=FALSE}
+df=data.frame("Df"=c("2[płcie]-1 =1", "3[diety]-1 =2", "(2[płcie]-1)*(3[diety]-1)=2"),
+           "Sum_Sq"=c("Skwadratowane różnice między średnimi w grupach płci","Skwadratowane różnice między średnimi w grupach diet",
+                  "Skwadratowane różnice między średnimi w podgrupach dieta+płeć"))
+rownames(df)<-c("gender","diet","Interaction")
+df%>%
+  kbl()%>%
+  kable_styling(full_width = FALSE, position = "left")
+```
+ 
+ 
+ a *Mean Sq* to iloraz Sum_Sq/df.
+ 
+Wnioski:
+
+ - dla zmiennej *gender* widzimy bardzo niską wartość statystyki F (wysokie p.value), co sugeruje, że różnice między płciami nie są statystycznie istotne. Można zatem    stwierdzić, że płeć nie wpływa znacząco na utratę wagi.
+ 
+ - dla zmiennej *diet* dostrzegamy niską wartość p.value, która wskazuje, że efekt diety jest istotny statystycznie.
+ 
+ - dla *interakcja diety i płci*, p.value < 0.05 sugeruje, że efekt diety na utratę wagi różni się w zależności od płci (jest istotny statystycznie), wykresy interakcji utwierdzają nas w tej tezie.
+ 
+
+## Testy post-hoc
+
+Anova wskazała istotne różnice w rodzajach diety, oraz interakcjach między zmiennymi.
+
+```{r echo=FALSE}
+obl<-summary(model)[[1]]
+#sum(obl$`Sum Sq`)
+#obl[1,2]
+model.omega_dieta=(obl[2,2]-obl[2,1]*obl[4,3])/(obl[4,3]+sum(obl$`Sum Sq`))
+model.omega_interakcja=(obl[3,2]-obl[3,1]*obl[4,3])/(obl[4,3]+sum(obl$`Sum Sq`))
+omegi<-data.frame(ω_dieta=model.omega_dieta,
+                  ω_interakcja=model.omega_interakcja)
+t(omegi)%>%
+  kbl()%>%
+  kable_styling(full_width = FALSE, position = "left")
+```
+
+W powyżej tabeli widzimy współczynniki ω² dla wybranych cech. Są to estymatory wyjaśnianych przez cechy wariancji w populacji 
+
+Poniżej przedstawiam wynik testu Tuckey’a (wielokrotnych porównań). 
+
+Dla diety:
+
+```{r echo=FALSE}
+TukeyHSD(model)$diet%>%
+  kbl()%>%
+  kable_styling(full_width = FALSE, position = "left")
+```
+
+Dostrzegamy istotne różnice między dietami C i A oraz C i B. Wynik intuicyjnie pokrywa się z poprzednimi statystykami oraz wizualizacjami. 
+
+Dla interakcji:
+
+```{r echo=FALSE}
+#t(TukeyHSD(model)$`gender:diet`)%>%
+ # kbl()%>%
+ # kable_styling(full_width = FALSE, position = "left",font_size = 9)
+
+
+
+#TukeyHSD(model)$`gender:diet`%>%
+#  kbl()%>%
+#  kable_styling(full_width = FALSE, position = "left",font_size = 9)
+
+tukey_table <- as.data.frame(TukeyHSD(model)$`gender:diet`)
+
+tukey_table %>%
+  kbl() %>%
+  kable_styling(full_width = FALSE, position = "left", font_size = 9) %>%
+  column_spec(which(names(tukey_table) == "p adj")+1,color='white', 
+              background = spec_color(tukey_table$`p adj`, end = 0.7))
+
+```
+Jedyne istotne różnice dostrzegamy dla kobiet między dietami C/A oraz C/B. Z eksporacyjnego punktu widzenia, ta informacja sugeruje że istotne różnice między dietami w naszym zbiorze są implikowane głównie przez znaczne rezultaty dla płci pięknej.
+
+
+
+
+
+<br>
+<br>
+<br>
+<br>
+
+
+# Analiza wariancji dla powtarzanych pomiarów
+
+(Jednoczynnikowa*) analiza wariancji dla powtarzanych pomiarów, czyli ANOVA dla grup zależnych. 
+Analiza ta jest metodą pozwalającą na porównanie ze sobą kilku pomiarów przeprowadzonych na tej samej grupie np. osób – dla tzw. grup zależnych. 
+W takim badaniu ta sama grupa np. osób jest badana kilkukrotnie, a poszczególne powtórzone jej pomiary stanowią oddzielne pomiary.
+
+Tutaj również nie obejdzie się bez założeń (tutaj założenia dla *jednoczynnikowej* Anovy dla powtarzanych pomiarów):
+
+ - Sferyczność - oznacza, że wariancje różnic między wszystkimi kombinacjami grup powiązanych (lub punktów czasowych) są równe.
+ 
+ - Normalność rozkładu
+ 
+ - Niezależność obserwacji
+ 
+ - Homogeniczność wariancji dla kolejnych grup pomiarów
+ 
+
+Dane do przeprowadzenia badania zapożyczę ze strony https://people.carleton.edu/~jneiwort/neiworth/psy200.homework7.
+
+Pozostawiam opis danych:
+
+"A psychologist studied students’ scores in 4 consecutive short tests to see if a pattern emerged which showed a practice effect.
+
+The pattern should be that exam scores increase over the course of the term. Here are the data for 10 students:"
+
+
+```{r}
+dane<-data.frame("t1"=c(11,14,15,17,15,14,9,17,10,12),
+                  "t2"=c(9,12,7,10,7,8,6,11,13,8),
+                  "t3"=c(5,10,6,13,6,13,7,10,14,11),
+                  "t4"=c(17,18,21,22,15,22,15,19,23,20))
+rownames(dane)<-paste0("person",sep="",c(1:10))
+dane%>%
+  kbl()%>%
+  kable_styling(full_width = FALSE, position = "center")
+
+dane2<-data.frame(pivot_longer(dane, c(t1,t2,t3,t4), values_to = "score", names_to = "t"))
+
+```
+
+
+## Weryfikacja założeń
+
+Z góry zakładam prawdziwość ostatniego założenia nt. niezależności obserwacji (między osobami).
+
+### Normalność
+
+Tym razem posłużę się dobrze nam znanym testem shapiro-wilka.
+
+```{r}
+ggqqplot(dane2, "score", facet.by = "t",title="QQ-plots")
+```
+
+
+```{r}
+dane2%>%
+  group_by(t)%>%
+  summarise(shap_wilk_p_val=shapiro.test(score)$p.value)%>%
+  kbl()%>%
+  kable_styling(full_width = FALSE, position = "left")
+```
+
+Jednoznacznie stwierdzamy zgodności z rozkładem normalnym.
+
+### Sferyczność
+
+Testem używanym do sprawdzenia sferyczności dla 'tej' Anovy jest test Mauchly'ego.
+
+ - $H_0$: wariancje różnic są równe
+ 
+ - $H_a$: wariancje różnic są różne
+ 
+```{r echo=FALSE}
+dane2$id <- rep(1:10, each = 4)
+dane2$t <- factor(dane2$t)
+#dane2$id <- factor(dane2$id)
+res <- anova_test(data = dane2, dv = score, wid=id, within = t,type = 3)
+res
+```
+
+W sekcji `Mauchly's Test for Sphericity` dostajemy statystykę testową oraz wartość p.value grubo ponad 0.05.
+
+Przyjmujemy zatem hipotezę zerową.
+
+W razie nie przyjęcia hipotezy zerowej można użyć jednej z poprawek na wielkość statystyki F, zawartych w sekcji `Sphericity Corrections`.
+
+### Homogeniczność
+
+Ponownie posłużymy się testem bartletta.
+
+```{r}
+bartlett.test(score ~ t, data = dane2)
+```
+Stwierdzamy założenie za spełnione.
+
+
+## Rezultat Anovy
+
+```{r echo=FALSE}
+dane2_error_plot<-dane2%>%
+  group_by(t)%>%
+  summarise(means=mean(score),sd=sd(score))
+
+# p<- ggplot(dane2_error_plot, aes(x=t, y=means))+
+#   geom_point()+
+#   geom_errorbar(aes(ymin=means-sd, ymax=means+sd), width=.2)
+# print(p)
+```
+
+```{r echo=FALSE,warning=FALSE,message=FALSE}
+library(Hmisc)
+# errbar(c(1,2,3,4),dane2_error_plot$means,list(dane2_error_plot$means)[[1]]-list(dane2_error_plot$sd)[[1]],list(dane2_error_plot$means)[[1]]+list(dane2_error_plot$sd)[[1]],type='b', ylab = "",xlab = "",xaxt = "n")
+# axis(1, at = 1:4, labels = c("t1", "t2", "t3", "t4"))
+
+
+errbar(c(1,2,3,4),dane2_error_plot$means,dane2_error_plot$means-dane2_error_plot$sd,
+       dane2_error_plot$means+dane2_error_plot$sd,type='b', ylab = "average score",xlab = "time_stamp",xaxt = "n",ylim =c(0,25) )
+axis(1, at = 1:4, labels = c("t1", "t2", "t3", "t4"))
+
+```
+
+**Hipotezy:**
+
+$$H_0:  μ_{t1} = μ_{t2}=...=μ_{tk}$$
+tj. nie ma różnic pomiędzy kolejnymi wynikami w czasie.
+
+$$H_1:  μ_{ti} \neq μ_{tj}$$ 
+
+dla pewnych i,j tj. występuje istotna różnica średnich dla przynajmniej jednej pary punktów czasowych.
+
+Na wydruku wyżej w sekcji `ANOVA` dostajemy nasz docelowy model:
+
+```{r}
+get_anova_table(res)
+```
+
+<br>
+<br>
+
+Lekkie objaśnienia:
+
+DFd: 27 [(ilość pomiarów w czasie - 1)*(ilość badanych obiektów -1)] - ilość stopni swobody odpowiadająca sumie wyrażeń danych jako:
+  
+$$(x_{it} + G - A_t - P_i)^2$$
+gdzie:
+
+ - $G$ - średnia wszystkich danych
+ 
+ - $A_t$ to średnia dla danych w konkretnym okresie
+ 
+ - $P_i$ to średnia rezultatów dla danej osoby ze wszystkich okresów
+ 
+
+DFn: 3 (ilość pomiarów w czasie - 1) - liczba stopni swobody odpowiadająca sumie kwadratów odchyleń wszystkich wartości w danych od ich średniej:
+ 
+ $$\sum^n (x_{ki} - G)^2$$
+Po odpowiednich obliczeniach dostajemy wartość statystyki F oraz odpowiadające pvalue.
+
+Możemy jednoznacznie odrzucić hipotezę zerową, na korzyść hipotezy alternatywnej mówiącej, że średnie są istotnie różne między grupami. 
+
+## Testy post-hoc
+
+Wykonamy paired.t.test'y dla wszystkich kombinacji okresów.
+
+```{r}
+
+t12<-t.test(dane$t1,dane$t2,paired = TRUE)
+t13<-t.test(dane$t1,dane$t3,paired = TRUE)
+t14<-t.test(dane$t1,dane$t4,paired = TRUE)
+t23<-t.test(dane$t2,dane$t3,paired = TRUE)
+t24<-t.test(dane$t2,dane$t4,paired = TRUE)
+t34<-t.test(dane$t3,dane$t4,paired = TRUE)
+results<-data.frame(mean_difference=c(t12$estimate[[1]],t13$estimate[[1]],t14$estimate[[1]],t23$estimate[[1]],t24$estimate[[1]],t34$estimate[[1]]),
+                   p_value=c(t12$p.value,t13$p.value,t14$p.value,t23$p.value,t24$p.value,t34$p.value),
+                   statystyka_t=c(t12$statistic[[1]],t13$statistic[[1]],t14$statistic[[1]],t23$statistic[[1]],t24$statistic[[1]],t34$statistic[[1]]))
+
+rownames(results)<-c("t12","t13","t14","t23","t24","t34")
+round(results,5)%>%
+  kbl()%>%
+  kable_styling(full_width = FALSE, position = "left")
+```
+
+Po rysunku nie trudno zauważyć znaczne różnice w średnich pomiarach w czasie. 
+Porównania z osobna utwierdzają nas w tym temacie. 
+Brak różnic moglibyśmy stwierdzić jedynie dla punktów w czasie '2' oraz '3'.
+
+
+# ANCOVA
+
+ANCOVA, czyli analiza kowariancji (ang. Analysis of Covariance), jest techniką statystyczną, która pozwala na analizowanie różnic między grupami z uwzględnieniem wpływu jednej lub więcej zmiennych towarzyszących (kowariancji). ANCOVA łączy elementy analizy wariancji (ANOVA) i regresji liniowej, aby kontrolować wpływ dodatkowych zmiennych, które mogą wpływać na wynik, lecz nie są przedmiotem głównego zainteresowania badania.
+
+W razie wątpliwości wytłumaczę na przykładzie badanych w tej pracy danych.
+
+Dane zostały zapożyczone ze strony https://discoveringstatistics.com/repository/ancova.pdf (strona 9). Ciekawych odsyłam do nietuzinkowego opisu (od strony autora) danych.
+W skrócie mamy dwa rodzaje terapii (`therapy_kind`) badane na dwóch oddzielnych (niepowiązanych) grupach ludzi, chcemy sprawdzić ich rezultaty.
+Cechą badaną jest cytując autora: `the number of hours in the week stalker spent on stalking their pray`. Przytoczone liczby godzin mamy zarówno po (`after_therapy`) oraz przed terapią (`Initial`) (ale domyślnym przedmiotem badania jest przede wszystkim cecha 'po' i na potrzeby tej analizy liczby 'przed' potraktujemy jako zmienna towarzysząca).
+
+```{r echo=FALSE}
+
+therapy_data<- read_excel("C:/Users/smpop/Downloads/Therapy_Stalking_Data.xlsx",sheet = "Arkusz1")
+therapy_data$therapy_kind<-factor(therapy_data$therapy_kind,levels=c("Cruel_tbk","Psychodyshamic"))
+str(therapy_data[sample(1:nrow(therapy_data)),])
+```
+Założenia:
+
+  - normalność zmiennej zależnej pomiędzy grupami
+  - niezależność zmiennej kategorycznej oraz zmienej towarzyszącej
+  - homoskedastyczność wariancji zmiennej docelowej pomiędzy grupami
+  - liniowość zmiennej docelowej oraz towarzyszącej w grupach
+  - rozkład normalny reszt modelu ancova 
+
+## Badanie założeń
+
+Dla poprawy efektywności badania z danych pozbywam się 5'ciu rekordów najbardziej odstających, wyznaczonych przy pomocy odległości Cook'a.
+
+
+
+```{r echo=FALSE}
+#plot(lm(after_therapy ~ Initial*therapy_kind,data=therapy_data),which=4)
+therapy_data<-therapy_data[-c(1,2,23,22,47),]
+```
+
+### Normalność
+
+Zbadamy ją testem Kołmogorova-Smirnova.
+
+```{r}
+ggplot(therapy_data, aes(sample = after_therapy)) +
+  stat_qq() +
+  stat_qq_line()+
+  theme_bw()+
+  facet_wrap(~therapy_kind)
+```
+
+
+```{r warning=FALSE,message=FALSE, echo=FALSE}
+tapply(therapy_data$after_therapy,therapy_data$therapy_kind,function(x) ks.test(x,"pnorm",mean=mean(x),sd=sd(x)))
+```
+Przyjmujemy $H_0$ nt. zgodności z rozkładem normalnym.
+
+### Niezależność zmiennej kategorycznej oraz zmiennej towarzyszącej
+
+Jako że mamy dwie grupy pozwolę sobie na sprawdzenie tej zależności odpowiednim t.test'em.
+Najpierw sprawdzą czy serie danych nadają się na badanie tym sposobem.
+
+```{r echo=FALSE}
+
+fram<-data.frame(shap_wilk_dla_zmiennej_towarzyszącej =c(shapiro.test(therapy_data[therapy_data$therapy_kind=='Cruel_tbk',]$Initial)$p.value,
+shapiro.test(therapy_data[therapy_data$therapy_kind=='Psychodyshamic',]$Initial)$p.value))
+
+rownames(fram)<-c('Cruel_tbk','Psychodyshamic')
+fram%>%
+  kbl()%>%
+  kable_styling(full_width = FALSE, position = "left")
+  
+```
+
+Wszystko gra. Wynik t.testu:
+
+```{r echo=FALSE}
+t.test(therapy_data[therapy_data$therapy_kind=='Psychodyshamic',]$Initial,therapy_data[therapy_data$therapy_kind=='Cruel_tbk',]$Initial,var.equal=TRUE)[3]
+```
+Stwierdzamy brak znacznych różnic zmiennej towarzyszącej pomiędzy grupami.
+
+### Homoskedastyczność wariancji zmiennej docelowej pomiędzy grupami
+
+Zależność dla odmiany sprawdzimy właściwość testem Levene'a.
+
+```{r}
+#Zbadamy to testem Levene (ze względu na wcześniejsze wątpliwości co do rozkładu dla Cruel_tbk)
+leveneTest(therapy_data$after_therapy, therapy_data$therapy_kind,center = 'mean')[3]
+```
+p.value > 0.05 => Odrzucamy hipotezę alternatywną na korzyść hipotezy zerowej.
+
+
+### Liniowość
+
+
+```{r echo=FALSE,message=FALSE,warning=FALSE}
+cruel<-therapy_data%>%filter(therapy_kind=="Cruel_tbk")
+psycho<-therapy_data%>%filter(therapy_kind=="Psychodyshamic")
+p1 <- ggplot(cruel, aes(after_therapy, Initial)) + geom_point(size = 3)+
+  geom_label(aes(30,70),label=glue("cor={round(cor(cruel$Initial,cruel$after_therapy),3)}"),color="black",size = 5)+
+  labs(title="Cruel_tbk")+
+  geom_smooth(method="lm")
+
+p2 <- ggplot(psycho, aes(after_therapy, Initial)) + geom_point(size = 3)+
+  geom_label(aes(55,70),label=glue("cor={round(cor(psycho$Initial,psycho$after_therapy),3)}"),color="black",size = 5)+
+  labs(title="Psychodyshamic")+
+  geom_smooth(method="lm")
+grid.arrange(p1,p2,ncol=2)
+
+```
+
+Tutaj oceny każdy może dokonać subiektywnie. Zakładam założenie za spełnione w obu grupach.
+
+## Wynik Anovy
+
+```{r echo=FALSE,warning=FALSE,message=FALSE}
+# p1 <- ggplot(therapy_data, aes(after_therapy, Initial, color = therapy_kind)) + geom_point(size = 3)+ theme(legend.position="top")+
+#   #annotate("czesc",x=2,y=5)
+#   geom_label(aes(30,70),label=glue("cor={round(cor(therapy_data$Initial,therapy_data$after_therapy),3)}"),color="black",size = 5)
+#   
+                                                                                                                                              
+p2 <- ggplot(therapy_data, aes(x = therapy_kind, y = after_therapy, color = therapy_kind)) + geom_boxplot(outlier.shape = NA,show.legend = FALSE) + geom_jitter(width = 0.2,show.legend = FALSE) + labs(fill = "",x="")
+#theme(legend.position="top")+
+p3 <- ggplot(therapy_data, aes(x = therapy_kind, y = Initial, fill = therapy_kind)) + geom_boxplot(outlier.shape = NA,show.legend = FALSE) + geom_jitter(width = 0.2,show.legend = FALSE)+labs(fill = " ",x="")
+
+# + theme(legend.position="top")
+
+grid.arrange(p2, p3,ncol=2)
+
+```
+
+Zanim przejdziemy do Ancovy zobaczmy co zwróci sama Anova tj. czy pokaże zależność między rodzajem terapii a jej rezultatami.
+
+```{r}
+summary(aov(after_therapy~therapy_kind,data=therapy_data))
+```
+Przy założeniu $\alpha$ = 0.05 anova przyjmuje $H_0$ i stwierdza takie same rezultaty w obu grupach.
+
+## Wynik ANCOVY
+
+**Hipotezy:**
+
+$$H_0:  μ_{therapyA} = μ_{therapyB}$$
+$$H_0:  μ_{therapyA} \neq μ_{therapyB}$$
+po uwzględnieniu w modelu zmiennej towarzyszącej.
+
+```{r}
+#print(Anova(aov(after_therapy~therapy_kind+Initial,data=therapy_data), type="III") )
+resul<-anova_test(data = therapy_data, formula = after_therapy ~ Initial+therapy_kind, type = 3, detailed = TRUE)
+
+
+resul%>%
+  kbl()%>%
+  kable_styling(full_width = FALSE, position = "left")
+```
+
+Zanim podejmiemy decyzję co do istotności sprawdzimy pominięte wcześniej założenie nt. rozkładu normalnego reszt modelu.
+
+Posłużymy się testem Andersona-Darlinga.
+
+
+```{r echo=TRUE}
+resids_=aov(lm(after_therapy~Initial+therapy_kind,data=therapy_data))$residuals
+modell=aov(lm(after_therapy~Initial+therapy_kind,data=therapy_data))
+ad.test(resids_)
+```
+
+Odrzucamy hipotezę alternatywną. Wszystkie założenia potrzebne do wnioskowania mamy spełnione.
+
+<br>
+
+ANCOVA wskazuje, że jest istotna różnica pomiędzy rezultatami terapii Cruel_tbk oraz Psychodyshamic.
+
+Wykonamy test Tukey'a, by zobaczyć która terapia po uregulowaniu o statystyki 'przed' jest bardziej efektywna.
+
+```{r echo=FALSE,warning=FALSE,message=FALSE}
+TukeyHSD(modell,"therapy_kind")$therapy_kind
+```
+Widzimy średnio większe wyniki dla terapii Psychodyshamic co sugeruje lepsze 'spadki' dla Cruel_tbk.
+
+
+
+
+
+
+ 
+
